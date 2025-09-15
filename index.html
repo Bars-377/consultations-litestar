@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Редактор текстов (Litestar)</title>
+  <style>
+    #blocks {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 20px;
+    }
+
+    .block {
+      border: 1px solid #ccc;
+      padding: 10px;
+      border-radius: 5px;
+      background: #f9f9f9;
+    }
+
+    .block textarea {
+      width: 100%;
+      box-sizing: border-box;
+    }
+
+    .block pre {
+      white-space: pre-wrap;
+      background: #eee;
+      padding: 5px;
+      border-radius: 3px;
+    }
+
+    .block > div {
+      margin-bottom: 5px;
+    }
+  </style>
+</head>
+<body>
+  <h1>Редактор текстов</h1>
+  <button id="addBtn">Добавить блок</button>
+  <button id="saveAllBtn">Сохранить всё</button>
+  <span id="status"></span>
+  <div id="blocks"></div>
+
+  <template id="block-tmpl">
+    <div class="block" data-id="">
+      <div>
+        <label>Заголовок: <input class="title"></label>
+        <label>Формат:
+          <select class="format">
+            <option value="plain">plain</option>
+            <option value="telegram_markdown">telegram_markdown</option>
+            <option value="vk_markup">vk_markup</option>
+          </select>
+        </label>
+        <button class="del">Удалить</button>
+      </div>
+      <textarea class="text" rows="5"></textarea>
+      <pre class="preview"></pre>
+    </div>
+  </template>
+
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script>
+const apiUrl = "/api/texts";
+let data = [];
+let saveTimer = null;
+const saveDebounce = 700;
+
+function setStatus(s) {
+  document.getElementById('status').textContent = s;
+}
+
+function fetchData() {
+  fetch(apiUrl).then(r => r.json()).then(j => {
+    data = j;
+    render();
+  });
+}
+
+// Функция для рендеринга превью
+function renderPreview(text, format) {
+  if (format === "plain") return text;
+  if (format === "telegram_markdown") {
+    return marked.parse(text); // используем markdown
+  }
+  if (format === "vk_markup") {
+    // простая замена тегов VK
+    return text
+      .replace(/\[b\](.*?)\[\/b\]/gi, '<b>$1</b>')
+      .replace(/\[i\](.*?)\[\/i\]/gi, '<i>$1</i>')
+      .replace(/\[u\](.*?)\[\/u\]/gi, '<u>$1</u>')
+      .replace(/\[url=(.*?)\](.*?)\[\/url\]/gi, '<a href="$1" target="_blank">$2</a>');
+  }
+  return text;
+}
+
+function render() {
+  const container = document.getElementById('blocks');
+  container.innerHTML = '';
+  const tmpl = document.getElementById('block-tmpl');
+  data.forEach(item => {
+    const node = tmpl.content.firstElementChild.cloneNode(true);
+    node.dataset.id = item.id;
+    node.querySelector('.title').value = item.title;
+    node.querySelector('.format').value = item.format;
+    node.querySelector('.text').value = item.text;
+    node.querySelector('.preview').innerHTML = renderPreview(item.text, item.format);
+
+    node.querySelector('.title').oninput = e => { item.title = e.target.value; scheduleSave(); };
+    node.querySelector('.format').onchange = e => { 
+      item.format = e.target.value; 
+      node.querySelector('.preview').innerHTML = renderPreview(item.text, item.format);
+      scheduleSave(); 
+    };
+    node.querySelector('.text').oninput = e => {
+      item.text = e.target.value;
+      node.querySelector('.preview').innerHTML = renderPreview(item.text, item.format);
+      scheduleSave();
+    };
+    node.querySelector('.del').onclick = () => {
+      data = data.filter(x => x.id !== item.id);
+      render();
+      scheduleSave();
+    };
+
+    container.appendChild(node);
+  });
+}
+
+function scheduleSave() {
+  setStatus("Изменения...");
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(doSave, saveDebounce);
+}
+
+function doSave() {
+  setStatus("Сохраняю...");
+  fetch(apiUrl, {
+    method: "POST",
+    headers: {"Content-Type":"application/json"},
+    body: JSON.stringify(data)
+  }).then(r => r.json()).then(j => {
+    setStatus("Сохранено: " + new Date().toLocaleTimeString());
+  }).catch(e => setStatus("Ошибка: " + e));
+}
+
+document.getElementById('addBtn').onclick = () => {
+  const maxId = data.reduce((m, x) => Math.max(m, x.id||0), 0);
+  data.push({id:maxId+1, title:"Новый блок", text:"", format:"plain"});
+  render();
+  scheduleSave();
+};
+document.getElementById('saveAllBtn').onclick = doSave;
+
+window.onload = fetchData;
+</script>
+</body>
+</html>
